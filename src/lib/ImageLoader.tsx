@@ -15,6 +15,7 @@ export const ImageUploadWithFile: React.FC<ImageUploadWithFileProps> = ({
   className = ""
 }) => {
   const [previewUrl, setPreviewUrl] = useState(currentImage || "");
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevCurrentImageRef = useRef(currentImage);
 
@@ -36,8 +37,7 @@ export const ImageUploadWithFile: React.FC<ImageUploadWithFileProps> = ({
     }
   }, [currentImage]);
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleFile = (file?: File) => {
     if (file) {
       // Validate file type
       if (!file.type.startsWith('image/')) {
@@ -57,6 +57,27 @@ export const ImageUploadWithFile: React.FC<ImageUploadWithFileProps> = ({
       // Pass the File object to parent
       onImageChange(file, objectUrl);
     }
+  };
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    handleFile(event.target.files?.[0]);
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+    handleFile(event.dataTransfer.files[0]);
   };
 
   const handleRemoveImage = () => {
@@ -84,7 +105,12 @@ export const ImageUploadWithFile: React.FC<ImageUploadWithFileProps> = ({
   }, []);
 
   return (
-    <div className={`border-2 border-dashed rounded-lg p-4 ${className}`}>
+    <div
+      className={`border-2 border-dashed rounded-lg p-4 ${isDragging ? "border-primary bg-primary/5" : ""} ${className}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <input
         type="file"
         ref={fileInputRef}
