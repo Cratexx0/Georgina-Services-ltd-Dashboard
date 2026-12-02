@@ -25,6 +25,16 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -177,7 +187,7 @@ const SizeInput = ({
 		? sizes
 				.split(",")
 				.map((s) => s.trim())
-				.filter((s) => s)
+				.filter(Boolean)
 		: [];
 
 	const addSize = (size: string) => {
@@ -406,7 +416,7 @@ const ProductDetailsModal = ({
 		});
 	};
 
-	const getDisplayTags = (tags: any): string[] => {
+	const getDisplayTags = (tags: string | string[]): string[] => {
 		if (!tags) return [];
 		if (Array.isArray(tags))
 			return tags.filter((tag) => typeof tag === "string");
@@ -419,14 +429,14 @@ const ProductDetailsModal = ({
 				return tags
 					.split(",")
 					.map((tag) => tag.trim())
-					.filter((tag) => tag);
+					.filter(Boolean);
 			}
 		}
 		return [];
 	};
 
 	const copyToClipboard = (text: string) => {
-		navigator.clipboard.writeText(text);
+		void navigator.clipboard.writeText(text);
 		toast({
 			title: "Copied!",
 			description: "Text copied to clipboard",
@@ -436,15 +446,17 @@ const ProductDetailsModal = ({
 	if (!product) return null;
 
 	const displayTags = getDisplayTags(product.tags);
-	const sizeArray =
-		typeof product.size === "string"
-			? product.size
-					.split(",")
-					.map((s) => s.trim())
-					.filter((s) => s)
-			: Array.isArray(product.size)
-				? product.size
-				: [];
+	let sizeArray: string[];
+	if (typeof product.size === "string") {
+		sizeArray = product.size
+			.split(",")
+			.map((s) => s.trim())
+			.filter(Boolean);
+	} else if (Array.isArray(product.size)) {
+		sizeArray = product.size;
+	} else {
+		sizeArray = [];
+	}
 
 	const discountPercentage = product.discount
 		? Math.round(
@@ -763,6 +775,65 @@ const ProductDetailsModal = ({
 	);
 };
 
+const productMatchesStatus = (product: ProductWithSpecial, status: string) => {
+	switch (status) {
+		case "active":
+			return product.isActive;
+		case "inactive":
+			return !product.isActive;
+		case "low-stock":
+			return (product.stock || 0) < 10;
+		case "no-stock":
+			return (product.stock || 0) === 0;
+		default:
+			return true;
+	}
+};
+
+const productMatchesSearch = (product: ProductWithSpecial, term: string) => {
+	const search = term.toLowerCase();
+	return [
+		product.name,
+		product.categoryLevel1,
+		product.brand,
+		product.description,
+		product.sku,
+	].some((value) => (value?.toLowerCase() || "").includes(search));
+};
+
+const createProductFormData = (form: ProductFormData): FormData => {
+	const data = new FormData();
+	data.append("name", form.name);
+	data.append("description", form.description);
+	data.append("price", form.price);
+	data.append("categoryLevel1", form.categoryLevel1);
+	data.append("unit", form.unit);
+	data.append("stock", form.stock);
+	data.append("tags", JSON.stringify(form.tags || []));
+
+	const optionalFields = [
+		["categoryLevel2", form.categoryLevel2],
+		["categoryLevel3", form.categoryLevel3],
+		["brand", form.brand],
+		["sku", form.sku],
+		["weight", form.weight],
+		["discount", form.discount],
+		["size", form.size],
+	] as const;
+	optionalFields.forEach(([key, value]) => {
+		if (value) data.append(key, value);
+	});
+
+	["isActive", "isFeatured", "isTrending", "isNewArrival", "wishList"].forEach(
+		(field) => data.append(field, String(form[field as keyof ProductFormData])),
+	);
+	["featuredOrder", "trendingOrder", "newArrivalOrder"].forEach((field) =>
+		data.append(field, String(form[field as keyof ProductFormData])),
+	);
+	if (form.image instanceof File) data.append("image", form.image);
+	return data;
+};
+
 // Main Products Component
 export default function Products() {
 	const [products, setProducts] = useState<ProductWithSpecial[]>([]);
@@ -771,6 +842,8 @@ export default function Products() {
 	const [dialogOpen, setDialogOpen] = useState(false);
 	const [detailsDialogOpen, setDetailsDialogOpen] = useState(false);
 	const [selectedProduct, setSelectedProduct] =
+		useState<ProductWithSpecial | null>(null);
+	const [productToDelete, setProductToDelete] =
 		useState<ProductWithSpecial | null>(null);
 	const [editingProduct, setEditingProduct] =
 		useState<ProductWithSpecial | null>(null);
@@ -836,11 +909,14 @@ export default function Products() {
 				throw new Error(`HTTP error! status: ${response.status}`);
 			const categoriesData = await response.json();
 			setCategories(categoriesData);
-		} catch (err: any) {
+		} catch (err) {
 			toast({
 				variant: "destructive",
 				title: "Error loading categories",
-				description: "Could not fetch categories.",
+				description:
+					err instanceof Error
+						? `Could not fetch categories: ${err.message}`
+						: "Could not fetch categories due to an unknown error.",
 			});
 		} finally {
 			setIsCategoriesLoading(false);
@@ -922,45 +998,22 @@ export default function Products() {
 	};
 
 	useEffect(() => {
-		fetchProducts();
-		fetchCategories();
+		void fetchProducts();
+		void fetchCategories();
 	}, []);
 
 	// Filter products
-	const filteredProducts = products.filter((product) => {
-		const matchesSearch =
-			(product.name?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
-			(product.categoryLevel1?.toLowerCase() || "").includes(
-				searchTerm.toLowerCase(),
-			) ||
-			(product.brand?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
-			(product.description?.toLowerCase() || "").includes(
-				searchTerm.toLowerCase(),
-			) ||
-			(product.sku?.toLowerCase() || "").includes(searchTerm.toLowerCase());
-
-		const matchesStatus =
-			selectedStatus === "all"
-				? true
-				: selectedStatus === "active"
-					? product.isActive
-					: selectedStatus === "inactive"
-						? !product.isActive
-						: selectedStatus === "low-stock"
-							? (product.stock || 0) < 10
-							: selectedStatus === "no-stock"
-								? (product.stock || 0) === 0
-								: true;
-
-		const matchesCategory =
-			selectedCategory === "all"
-				? true
-				: product.categoryLevel1 === selectedCategory ||
-					product.categoryLevel2 === selectedCategory ||
-					product.categoryLevel3 === selectedCategory;
-
-		return matchesSearch && matchesStatus && matchesCategory;
-	});
+	const filteredProducts = products.filter(
+		(product) =>
+			productMatchesSearch(product, searchTerm) &&
+			productMatchesStatus(product, selectedStatus) &&
+			(selectedCategory === "all" ||
+				[
+					product.categoryLevel1,
+					product.categoryLevel2,
+					product.categoryLevel3,
+				].includes(selectedCategory)),
+	);
 
 	// Pagination calculations
 	const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
@@ -1028,63 +1081,7 @@ export default function Products() {
 		setIsSubmitting(true);
 
 		try {
-			const formDataObj = new FormData();
-
-			// Basic fields
-			formDataObj.append("name", formData.name);
-			formDataObj.append("description", formData.description);
-			formDataObj.append("price", formData.price);
-			formDataObj.append("categoryLevel1", formData.categoryLevel1);
-
-			// Optional category fields
-			if (formData.categoryLevel2) {
-				formDataObj.append("categoryLevel2", formData.categoryLevel2);
-			}
-			if (formData.categoryLevel3) {
-				formDataObj.append("categoryLevel3", formData.categoryLevel3);
-			}
-
-			// Product details
-			formDataObj.append("unit", formData.unit);
-			formDataObj.append("stock", formData.stock);
-
-			// Optional fields - only append if they have values
-			if (formData.brand) formDataObj.append("brand", formData.brand);
-			if (formData.sku) formDataObj.append("sku", formData.sku);
-			if (formData.weight) formDataObj.append("weight", formData.weight);
-			if (formData.discount) formDataObj.append("discount", formData.discount);
-
-			// Size - send as comma-separated string
-			if (formData.size) {
-				formDataObj.append("size", formData.size);
-			}
-
-			// Tags - send as JSON string (BACKEND EXPECTS THIS)
-			if (formData.tags && formData.tags.length > 0) {
-				formDataObj.append("tags", JSON.stringify(formData.tags));
-			} else {
-				formDataObj.append("tags", JSON.stringify([]));
-			}
-
-			// Boolean fields (must be 'true' or 'false' strings for backend)
-			formDataObj.append("isActive", formData.isActive.toString());
-			formDataObj.append("isFeatured", formData.isFeatured.toString());
-			formDataObj.append("isTrending", formData.isTrending.toString());
-			formDataObj.append("isNewArrival", formData.isNewArrival.toString());
-			formDataObj.append("wishList", formData.wishList.toString());
-
-			// Order fields
-			formDataObj.append("featuredOrder", formData.featuredOrder.toString());
-			formDataObj.append("trendingOrder", formData.trendingOrder.toString());
-			formDataObj.append(
-				"newArrivalOrder",
-				formData.newArrivalOrder.toString(),
-			);
-
-			// Image - only append if it's a new file
-			if (formData.image instanceof File) {
-				formDataObj.append("image", formData.image);
-			}
+			const formDataObj = createProductFormData(formData);
 
 			let result;
 			if (editingProduct) {
@@ -1139,7 +1136,7 @@ export default function Products() {
 			});
 			setEditingProduct(null);
 			setDialogOpen(false);
-		} catch (err: any) {
+		} catch (err) {
 			toast({
 				variant: "destructive",
 				title: "Error saving edited product",
@@ -1195,20 +1192,22 @@ export default function Products() {
 		setDialogOpen(true);
 	};
 
-	const handleDeleteProduct = async (id: string) => {
-		if (
-			!confirm(
-				"Are you sure you want to delete this product? This action cannot be undone.",
-			)
-		)
-			return;
+	const handleDeleteProduct = (product: ProductWithSpecial) => {
+		setProductToDelete(product);
+	};
+
+	const confirmDeleteProduct = async () => {
+		if (!productToDelete) return;
 		try {
-			await adminApiService.deleteProduct(id);
-			setProducts(products.filter((p) => p.id !== id));
+			await adminApiService.deleteProduct(productToDelete.id);
+			setProducts((prev) =>
+				prev.filter((product) => product.id !== productToDelete.id),
+			);
 			toast({
 				title: "Product deleted",
 				description: "The product has been removed successfully",
 			});
+			setProductToDelete(null);
 		} catch (err) {
 			console.error("Failed to delete product:", err);
 			toast({
@@ -1815,7 +1814,7 @@ export default function Products() {
 																<DropdownMenuItem
 																	onClick={(event) => {
 																		event.stopPropagation();
-																		handleToggleStatus(product);
+																		void handleToggleStatus(product);
 																	}}
 																	className="cursor-pointer"
 																>
@@ -1825,7 +1824,7 @@ export default function Products() {
 																<DropdownMenuItem
 																	onClick={(event) => {
 																		event.stopPropagation();
-																		handleDeleteProduct(product.id);
+																		handleDeleteProduct(product);
 																	}}
 																	className="text-destructive cursor-pointer"
 																>
@@ -2363,7 +2362,7 @@ export default function Products() {
 										</div>
 									)}
 
-									{formData.categoryLevel2 && (
+									{/* {formData.categoryLevel2 && (
 										<div className="grid gap-2">
 											<Label htmlFor="categoryLevel3" className="text-xs">
 												Item
@@ -2397,7 +2396,7 @@ export default function Products() {
 												</SelectContent>
 											</Select>
 										</div>
-									)}
+									)} */}
 								</div>
 							</div>
 
@@ -2588,6 +2587,37 @@ export default function Products() {
 					</form>
 				</DialogContent>
 			</Dialog>
+
+			<AlertDialog
+				open={Boolean(productToDelete)}
+				onOpenChange={(open) => {
+					if (!open) setProductToDelete(null);
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Delete this product?</AlertDialogTitle>
+						<AlertDialogDescription>
+							<span className="font-medium text-foreground">
+								"{productToDelete?.name}"
+							</span>{" "}
+							will be permanently removed from your catalog. This action cannot
+							be undone. If it is referenced by past orders, deletion may be
+							blocked to preserve order history. Cancel and deactivate it
+							instead to keep the product and its order history.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={confirmDeleteProduct}
+							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+						>
+							Delete
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			{/* Product Details Modal */}
 			<ProductDetailsModal
